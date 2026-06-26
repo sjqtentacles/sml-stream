@@ -31,9 +31,23 @@ sig
   val singleton : 'a -> 'a stream                      (* one-element stream    *)
   val fromList  : 'a list -> 'a stream                 (* finite stream         *)
 
+  (* Generators (may be infinite) *)
+  val unfold   : ('b -> ('a * 'b) option) -> 'b -> 'a stream  (* seed -> stream  *)
+  val iterate  : ('a -> 'a) -> 'a -> 'a stream         (* x, f x, f(f x), ...   *)
+  val repeat   : 'a -> 'a stream                        (* x, x, x, ...          *)
+  val cycle    : 'a stream -> 'a stream                 (* s ++ s ++ s ... (empty if s empty) *)
+  val tabulate : (int -> 'a) -> 'a stream               (* f 0, f 1, f 2, ...    *)
+
   (* Eliminators (force the stream) *)
   val take    : int -> 'a stream -> 'a list            (* first n (or fewer)    *)
   val toList  : 'a stream -> 'a list                   (* all; finite only      *)
+  val uncons  : 'a stream -> ('a * 'a stream) option   (* head + rest           *)
+  val head    : 'a stream -> 'a option                 (* first element         *)
+  val tail    : 'a stream -> 'a stream                 (* rest (empty if empty) *)
+  val nth     : 'a stream -> int -> 'a option          (* element at index      *)
+  val length  : 'a stream -> int                       (* count; finite only    *)
+  val foldl   : ('a * 'b -> 'b) -> 'b -> 'a stream -> 'b  (* finite only         *)
+  val foldr   : ('a * 'b -> 'b) -> 'b -> 'a stream -> 'b  (* finite only         *)
 
   (* Transformers (lazy) *)
   val map     : ('a -> 'b) -> 'a stream -> 'b stream
@@ -41,4 +55,14 @@ sig
   val append  : 'a stream -> 'a stream -> 'a stream    (* left then right       *)
   val bind    : 'a stream -> ('a -> 'b stream) -> 'b stream  (* fair monadic >>= *)
   val interleave : 'a stream -> 'a stream -> 'a stream (* FAIR mplus (alternate)*)
+  val concat  : 'a stream stream -> 'a stream          (* flatten (append-style)*)
+
+  (* Slicing (lazy) *)
+  val drop      : int -> 'a stream -> 'a stream        (* drop first n          *)
+  val takeWhile : ('a -> bool) -> 'a stream -> 'a stream
+  val dropWhile : ('a -> bool) -> 'a stream -> 'a stream
+
+  (* Zipping (lazy; stops at the shorter input) *)
+  val zip     : 'a stream -> 'b stream -> ('a * 'b) stream
+  val zipWith : ('a * 'b -> 'c) -> 'a stream -> 'b stream -> 'c stream
 end

@@ -31,9 +31,23 @@ structure Stream : sig
   val singleton  : 'a -> 'a stream
   val fromList   : 'a list -> 'a stream
 
+  (* generators (may be infinite) *)
+  val unfold     : ('b -> ('a * 'b) option) -> 'b -> 'a stream
+  val iterate    : ('a -> 'a) -> 'a -> 'a stream     (* x, f x, f (f x), ... *)
+  val repeat     : 'a -> 'a stream                   (* x, x, x, ...         *)
+  val cycle      : 'a stream -> 'a stream            (* s ++ s ++ ...        *)
+  val tabulate   : (int -> 'a) -> 'a stream          (* f 0, f 1, f 2, ...   *)
+
   (* eliminators (force the stream) *)
   val take       : int -> 'a stream -> 'a list   (* first n (or fewer) *)
   val toList     : 'a stream -> 'a list          (* all; finite only   *)
+  val uncons     : 'a stream -> ('a * 'a stream) option
+  val head       : 'a stream -> 'a option
+  val tail       : 'a stream -> 'a stream
+  val nth         : 'a stream -> int -> 'a option
+  val length     : 'a stream -> int              (* finite only        *)
+  val foldl      : ('a * 'b -> 'b) -> 'b -> 'a stream -> 'b   (* finite only *)
+  val foldr      : ('a * 'b -> 'b) -> 'b -> 'a stream -> 'b   (* finite only *)
 
   (* transformers (lazy) *)
   val map        : ('a -> 'b) -> 'a stream -> 'b stream
@@ -41,6 +55,16 @@ structure Stream : sig
   val append     : 'a stream -> 'a stream -> 'a stream         (* left then right *)
   val bind       : 'a stream -> ('a -> 'b stream) -> 'b stream (* fair monadic >>= *)
   val interleave : 'a stream -> 'a stream -> 'a stream         (* FAIR mplus *)
+  val concat     : 'a stream stream -> 'a stream              (* flatten (append) *)
+
+  (* slicing (lazy) *)
+  val drop       : int -> 'a stream -> 'a stream
+  val takeWhile  : ('a -> bool) -> 'a stream -> 'a stream
+  val dropWhile  : ('a -> bool) -> 'a stream -> 'a stream
+
+  (* zipping (lazy; stops at the shorter input) *)
+  val zip        : 'a stream -> 'b stream -> ('a * 'b) stream
+  val zipWith    : ('a * 'b -> 'c) -> 'a stream -> 'b stream -> 'c stream
 end
 ```
 
@@ -48,14 +72,22 @@ end
   so the tail is only computed when forced.
 - `delay t` suspends a whole computation; eliminators force it transparently.
   Use it to make recursion productive and to control where work happens.
-- `take`/`toList` are the only forcing operations. `toList` only terminates on
-  finite streams; use `take n` on infinite ones.
+- `take`/`toList`/`uncons`/`head`/`tail`/`nth`/`length`/`foldl`/`foldr` are the
+  forcing operations. `toList`, `length`, and the folds only terminate on finite
+  streams; use `take`, `nth`, `head`, or `takeWhile` on infinite ones.
+- `unfold`/`iterate`/`repeat`/`cycle`/`tabulate` are pull-based generators.
+  `cycle empty` is `empty`; everything else is infinite.
 - `append` is left-biased concatenation. `interleave` is the *fair* merge:
   whereas `append a b` never reaches `b` if `a` is infinite, `interleave a b`
   alternates, so elements of both appear in any sufficiently long prefix.
 - `bind` is `interleave`-of-`map` (a flat-map), staying fair so that binding a
   function returning infinite streams over an infinite source is still
   productive under `take`.
+- `concat` flattens a stream of streams in **append** (left-biased) order — it
+  drains each inner stream fully before the next, so an infinite inner stream
+  starves later ones. Reach for `bind`/`interleave` when fairness matters.
+- `zip`/`zipWith` stop at the shorter input, so zipping a finite stream against
+  an infinite one is safe.
 
 ### Example
 
@@ -73,6 +105,13 @@ val mixed = Stream.take 6 (Stream.interleave (step (0,2)) (step (1,2)))
 (* fair bind over an infinite source stays productive *)
 val squares = Stream.take 5 (Stream.bind (from 0) (fn x => Stream.singleton (x * x)))
 (* [0,1,4,9,16] *)
+
+(* generators, slicing, and zipping *)
+val powers = Stream.take 5 (Stream.iterate (fn x => x * 2) 1)   (* [1,2,4,8,16] *)
+val window = Stream.toList (Stream.takeWhile (fn x => x < 5) (Stream.drop 2 (from 0)))
+(* [2,3,4] *)
+val sums   = Stream.take 4 (Stream.zipWith op+ (from 0) (from 10))  (* [10,12,14,16] *)
+val first3 = Stream.head (from 7)                                (* SOME 7 *)
 ```
 
 See [`examples/demo.sml`](examples/demo.sml) (naturals, Fibonacci, an infinite
@@ -135,22 +174,26 @@ examples/
   demo.sml      naturals, Fibonacci, prime sieve, fair interleave
 test/
   harness.sml   shared assertion harness
-  test.sml      37-check suite (take/interleave/bind/map/filter laws)
+  test.sml      83-check suite (take/interleave/bind/map/filter/generators/zip/...)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-37 deterministic checks covering: constructors/eliminators on finite streams;
+83 deterministic checks covering: constructors/eliminators on finite streams;
 `take` from infinite `nats`/Fibonacci (including through `delay` suspensions);
 `interleave` fairness (both infinite sources appear in a finite prefix, and an
 infinite tail is reached past a finite prefix); `append` correctness and
 associativity on finite streams; `map`/`filter` identity, composition, and
 fusion laws (finite and infinite); `bind` left/right identity, finite flatten,
-empty-branch filtering, and — crucially — `bind` over infinite sources staying
-productive under `take` (singleton, finite, and infinite branches). Run
-`make all-tests` to verify identical output under both compilers.
+empty-branch filtering, and `bind` over infinite sources staying productive
+under `take`; the `unfold`/`iterate`/`repeat`/`cycle`/`tabulate` generators;
+`uncons`/`head`/`tail`/`nth`/`length`/`foldl`/`foldr` eliminators; lazy
+`drop`/`takeWhile`/`dropWhile` (finite and infinite); `zip`/`zipWith` stopping
+at the shorter input; and `concat` flattening (finite, empty inners, and
+infinite-of-finite under `take`). Run `make all-tests` to verify identical
+output under both compilers.
 
 ## License
 
