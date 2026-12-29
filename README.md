@@ -167,21 +167,21 @@ Makefile                                     MLton + Poly/ML targets
 .github/workflows/ci.yml                     CI: MLton + Poly/ML
 lib/github.com/sjqtentacles/sml-stream/
   stream.sig    STREAM signature
-  stream.sml    lazy-stream implementation (Nil | Cons | Delay)
+  stream.sml    lazy-stream implementation (Nil | Cons | Delay | Lazy)
   sources.mlb   ordered source list
   stream.mlb    public basis
 examples/
   demo.sml      naturals, Fibonacci, prime sieve, fair interleave
 test/
   harness.sml   shared assertion harness
-  test.sml      83-check suite (take/interleave/bind/map/filter/generators/zip/...)
+  test.sml      117-check suite (take/interleave/bind/map/filter/generators/zip/...)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-83 deterministic checks covering: constructors/eliminators on finite streams;
+117 deterministic checks covering: constructors/eliminators on finite streams;
 `take` from infinite `nats`/Fibonacci (including through `delay` suspensions);
 `interleave` fairness (both infinite sources appear in a finite prefix, and an
 infinite tail is reached past a finite prefix); `append` correctness and
@@ -192,7 +192,8 @@ under `take`; the `unfold`/`iterate`/`repeat`/`cycle`/`tabulate` generators;
 `uncons`/`head`/`tail`/`nth`/`length`/`foldl`/`foldr` eliminators; lazy
 `drop`/`takeWhile`/`dropWhile` (finite and infinite); `zip`/`zipWith` stopping
 at the shorter input; and `concat` flattening (finite, empty inners, and
-infinite-of-finite under `take`). Run `make all-tests` to verify identical
+infinite-of-finite under `take`); and that no operation forces an element past
+the demanded one. Run `make all-tests` to verify identical
 output under both compilers.
 
 ## License

@@ -209,6 +209,99 @@ struct
                  ([0,1,1,2,2,3], Stream.take 6 (Stream.concat (Stream.map (fn n => Stream.fromList [n, n + 1]) nats)))
       val () = Harness.checkIntList "concat reaches into later inner streams"
                  ([0,0,0,0], Stream.take 4 (Stream.concat (Stream.fromList [Stream.repeat 0])))
+
+      (* ----------------------------------------------------------------- *)
+      val () = Harness.section "laziness: nothing past the demanded element is forced"
+      (* [trap n] yields 0..n-1 and raises if element n is ever forced. *)
+      fun trap n = Stream.tabulate (fn i => if i < n then i else raise Fail "forced too far")
+      (* [fuel ()] is a tick that raises after 1000 calls, so a computation that
+         used to diverge fails the check instead of hanging the suite. *)
+      fun fuel () = let val r = ref 0
+                    in fn () => (r := !r + 1; if !r > 1000 then raise Fail "diverges" else ()) end
+      fun ints name (expected, thunk) =
+            Harness.check name ((thunk () = expected) handle _ => false)
+      val () = Harness.check "head leaves the tail suspended" ((Stream.head (trap 1) = SOME 0) handle _ => false)
+      val () = Harness.check "tail leaves its own head suspended" ((ignore (Stream.tail (trap 1)); true) handle _ => false)
+      val () = Harness.check "nth forces up to the index only" ((Stream.nth (trap 3) 2 = SOME 2) handle _ => false)
+      val () = Harness.checkRaises "uncons tail still raises when forced"
+                 (fn () => case Stream.uncons (trap 1) of SOME (_, t) => Stream.head t | NONE => NONE)
+      val () = ints "take 1 forces one element" ([0], fn () => Stream.take 1 (trap 1))
+      val () = ints "take 3 forces three elements" ([0,1,2], fn () => Stream.take 3 (trap 3))
+      val () = ints "take 1 through a delay" ([0], fn () => Stream.take 1 (Stream.delay (fn () => trap 1)))
+      val () = ints "self-referential fibs via zipWith" ([0,1,1,2,3,5,8],
+                 fn () =>
+                   let
+                     val tick = fuel ()
+                     fun fibs () = (tick ();
+                           Stream.cons (0, fn () => Stream.cons (1, fn () =>
+                             Stream.zipWith (op +) (fibs ()) (Stream.tail (fibs ())))))
+                   in Stream.take 7 (fibs ()) end)
+      fun boom () = Stream.delay (fn () => raise Fail "boom") : int Stream.stream
+      val () = Harness.check "zip does not force the left input when built"
+                 ((ignore (Stream.zip (boom ()) nats); true) handle _ => false)
+      val () = Harness.check "zipWith does not force the right input when built"
+                 ((ignore (Stream.zipWith (op +) nats (boom ())); true) handle _ => false)
+      val () = Harness.checkRaises "zip raises once forced" (fn () => Stream.head (Stream.zip (boom ()) nats))
+      val () = ints "take 1 of zipWith forces one element of each" ([0],
+                 fn () => Stream.take 1 (Stream.zipWith (op +) (trap 1) (trap 1)))
+
+      (* ----------------------------------------------------------------- *)
+      val () = Harness.section "take with a negative count; cycle of a delayed empty stream"
+      val () = Harness.checkIntList "take ~1 finite" ([], Stream.take ~1 (Stream.fromList [1,2,3]))
+      val () = ints "take ~1 infinite" ([],
+                 fn () => let val tick = fuel ()
+                          in Stream.take ~1 (Stream.tabulate (fn i => (tick (); i))) end)
+      val () = ints "cycle of an all-rejecting filter is empty" ([],
+                 fn () => let val tick = fuel ()
+                          in Stream.take 1 (Stream.cycle (Stream.filter (fn _ => false)
+                                (Stream.delay (fn () => (tick (); Stream.fromList [1]))))) end)
+      val () = ints "cycle of delayed empty is empty" ([],
+                 fn () => let val tick = fuel ()
+                          in Stream.toList (Stream.cycle (Stream.delay (fn () => (tick (); Stream.empty)))) end)
+      val () = Harness.checkIntList "cycle of a delayed source repeats"
+                 ([1,2,1,2,1], Stream.take 5 (Stream.cycle (Stream.delay (fn () => Stream.fromList [1,2]))))
+      val () = Harness.checkIntList "cycle with a rejected suffix repeats"
+                 ([1,1,1], Stream.take 3 (Stream.cycle (Stream.filter (fn x => x = 1) (Stream.fromList [1,2]))))
+
+      (* ----------------------------------------------------------------- *)
+      val () = Harness.section "uncomputed tails and zips do not cost a turn in interleave"
+      val tens = Stream.fromList [10,20,30]
+      fun zipped xs = Stream.zipWith (op +) (Stream.fromList xs) (Stream.fromList (List.map (fn _ => 0) xs))
+      fun rest xs = Stream.tail (Stream.fromList (0 :: xs))
+      fun turns name (expected, s) = Harness.checkIntList name (expected, Stream.toList s)
+      val () = turns "zipWith on the left" ([1,10,2,20,3,30], Stream.interleave (zipped [1,2,3]) tens)
+      val () = turns "zipWith on the right" ([10,1,20,2,30,3], Stream.interleave tens (zipped [1,2,3]))
+      val () = turns "zipWith on both sides" ([1,4,2,5,3,6], Stream.interleave (zipped [1,2,3]) (zipped [4,5,6]))
+      val () = turns "tail on the left" ([1,10,2,20,3,30], Stream.interleave (rest [1,2,3]) tens)
+      val () = turns "tail on the right" ([10,1,20,2,30,3], Stream.interleave tens (rest [1,2,3]))
+      val () = turns "uncons tail"
+                 ([1,10,2,20,3,30],
+                  case Stream.uncons (Stream.fromList [0,1,2,3]) of
+                      SOME (_, t) => Stream.interleave t tens | NONE => Stream.empty)
+      val () = turns "tail of a delayed tail still yields its turn"
+                 ([10,1,20,2,30,3],
+                  Stream.interleave
+                    (Stream.tail (Stream.cons (0, fn () => Stream.delay (fn () => Stream.fromList [1,2,3])))) tens)
+      fun through name f = turns ("tail through " ^ name) ([1,10,2,20,3,30], Stream.interleave (f (rest [1,2,3])) tens)
+      val () = through "map" (Stream.map (fn x => x))
+      val () = through "filter" (Stream.filter (fn _ => true))
+      val () = through "append" (fn s => Stream.append s Stream.empty)
+      val () = through "takeWhile" (Stream.takeWhile (fn _ => true))
+      val () = through "dropWhile" (Stream.dropWhile (fn _ => false))
+      val () = through "drop 0" (Stream.drop 0)
+      val () = turns "bind over a zip"
+                 ([1,101,2,102,3,103],
+                  Stream.bind (zipped [1,2,3]) (fn x => Stream.fromList [x, x + 100]))
+      val () = Harness.checkIntList "interleave of an infinite zip and tail stays fair"
+                 ([0,1,2,2,4,3], Stream.take 6 (Stream.interleave (Stream.zipWith (op +) nats nats) (Stream.tail nats)))
+      val () = Harness.check "transformers leave an uncomputed tail alone"
+                 ((List.app ignore
+                     (let val s = Stream.tail (trap 1)
+                      in [Stream.map (fn x => x) s, Stream.filter (fn _ => true) s, Stream.append s s,
+                          Stream.interleave s s, Stream.bind s Stream.singleton, Stream.drop 1 s,
+                          Stream.takeWhile (fn _ => true) s, Stream.dropWhile (fn _ => true) s,
+                          Stream.cycle s, Stream.concat (Stream.map Stream.singleton s)] end); true)
+                  handle _ => false)
     in
       Harness.run ()
     end
