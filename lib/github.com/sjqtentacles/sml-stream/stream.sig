@@ -3,8 +3,8 @@
    Lazy, fairly-interleaving streams in pure Standard ML.
 
    A ['a stream] is a possibly-infinite sequence whose tail is suspended
-   behind a thunk, so streams are produced on demand. Three shapes exist
-   internally: the empty stream, a (head, suspended-tail) cons cell, and a
+   behind a thunk, so streams are produced on demand. The shapes that matter
+   are the empty stream, a (head, suspended-tail) cons cell, and a
    suspended (immature) computation introduced by [delay]; consumers such as
    [take]/[toList] force these suspensions transparently.
 
